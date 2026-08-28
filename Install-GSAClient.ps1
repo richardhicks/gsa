@@ -4,7 +4,7 @@
     Installs the Microsoft Global Secure Access (GSA) client and configures Windows to prefer IPv4 over IPv6.
 
 .DESCRIPTION
-    This script performs a silent installation of the Global Secure Access client and is intended for deployment with Microsoft Intune as a Win32 app. The GlobalSecureAccessClient.exe installer must be located in the same folder as this script.
+    This script performs a silent installation of the Global Secure Access client and is intended for deployment with Microsoft Intune as a Win32 app. The GlobalSecureAccessInstaller.exe installer must be located in the same folder as this script.
 
     Before installation, the script sets the prefer-IPv4-over-IPv6 bit (0x20) in the DisabledComponents registry value under HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters, preserving any other configured bits. This change requires a reboot to take effect. A pending-reboot marker is recorded in the registry so subsequent runs continue to report a reboot requirement until the device restarts.
 
@@ -28,9 +28,9 @@
     https://www.richardhicks.com/
 
 .NOTES
-    Version:        1.0
+    Version:        1.0.1
     Creation Date:  August 27, 2026
-    Last Updated:   August 27, 2026
+    Last Updated:   August 28, 2026
     Author:         Richard Hicks
     Organization:   Richard M. Hicks Consulting, Inc.
     Contact:        rich@richardhicks.com
@@ -44,13 +44,13 @@ Param (
 
 )
 
-$InstallerName   = 'GlobalSecureAccessInstaller.exe'
-$TcpIp6Params    = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters'
-$ValueName       = 'DisabledComponents'
-$PreferIPv4Bit   = 0x20
-$MarkerKeyPath   = 'HKLM:\SOFTWARE\GSAClientInstall'
+$InstallerName = 'GlobalSecureAccessInstaller.exe'
+$TcpIp6Params = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters'
+$ValueName = 'DisabledComponents'
+$PreferIPv4Bit = 0x20
+$MarkerKeyPath = 'HKLM:\SOFTWARE\GSAClientInstall'
 $MarkerValueName = 'IPv4PreferencePendingSince'
-$RebootRequired  = $False
+$RebootRequired = $False
 
 # Start a timestamped transcript. A logging failure should not block the installation.
 $TranscriptStarted = $False
@@ -304,8 +304,8 @@ Finally {
 # SIG # Begin signature block
 # MIIk7AYJKoZIhvcNAQcCoIIk3TCCJNkCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCC36XhBviivmjun
-# W0ED4I2itZda3iXcw+ZfvOgEGDMadaCCH6YwggWNMIIEdaADAgECAhAOmxiO+dAt
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCDuji3nN4lxokT7
+# W24gcNETfM6GonjxeOM6bK9xB1hKRaCCH6YwggWNMIIEdaADAgECAhAOmxiO+dAt
 # 5+/bUOIIQBhaMA0GCSqGSIb3DQEBDAUAMGUxCzAJBgNVBAYTAlVTMRUwEwYDVQQK
 # EwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5jb20xJDAiBgNV
 # BAMTG0RpZ2lDZXJ0IEFzc3VyZWQgSUQgUm9vdCBDQTAeFw0yMjA4MDEwMDAwMDBa
@@ -479,24 +479,24 @@ Finally {
 # IEc0IENvZGUgU2lnbmluZyBSU0E0MDk2IFNIQTM4NCAyMDIxIENBMQIQDsYrSCrm
 # UJuvTRscProh/zANBglghkgBZQMEAgEFAKCBhDAYBgorBgEEAYI3AgEMMQowCKAC
 # gAChAoAAMBkGCSqGSIb3DQEJAzEMBgorBgEEAYI3AgEEMBwGCisGAQQBgjcCAQsx
-# DjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCAlMMgRfL+yajc+LC2H+Oox
-# il22LVvJjAyig+3Y+EyZbjALBgcqhkjOPQIBBQAERzBFAiEAp217PiWI/XiBcTms
-# 1/FSGSlxBPtOpyaDnCMUlO7oP5cCIBShp0LO9n3GyRZvtKIuhJbJrlrJ5DbrDTgt
-# Q5VJ52vroYIDJjCCAyIGCSqGSIb3DQEJBjGCAxMwggMPAgEBMH0waTELMAkGA1UE
+# DjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCAGYzUcjuj1CcVrpQK5xdQA
+# A3jx18mFLGtht3UO8O0ZmzALBgcqhkjOPQIBBQAERzBFAiAe1OdM3CE2aZmkiQN7
+# dWz5aC8BRj13OgWenSAnlLSLZAIhALn6ZckLJLondZRK8R7ui2q7WNFCV0R8Q6ak
+# Ox98IBfHoYIDJjCCAyIGCSqGSIb3DQEJBjGCAxMwggMPAgEBMH0waTELMAkGA1UE
 # BhMCVVMxFzAVBgNVBAoTDkRpZ2lDZXJ0LCBJbmMuMUEwPwYDVQQDEzhEaWdpQ2Vy
 # dCBUcnVzdGVkIEc0IFRpbWVTdGFtcGluZyBSU0E0MDk2IFNIQTI1NiAyMDI1IENB
 # MQIQCoDvGEuN8QWC0cR2p5V0aDANBglghkgBZQMEAgEFAKBpMBgGCSqGSIb3DQEJ
-# AzELBgkqhkiG9w0BBwEwHAYJKoZIhvcNAQkFMQ8XDTI2MDgyODAxMTUwOVowLwYJ
-# KoZIhvcNAQkEMSIEIHIz9eDzKvZ11zGuSzx96EAJFiOsl9fudfDuMxi67xY+MA0G
-# CSqGSIb3DQEBAQUABIICAHIalgrpvDgNP+Z1dTqcXLexoI5NIhdwQmSKJr4kSU5V
-# YBSZWL8lGusbnpVf+A11zbNjqfXfgdxsVfPFtkrGHgOO5kP8UKfi1FOOtqfmxGUg
-# vOM9ZMsoyZBKcn9y8GqyhPbhGEiLLCK/g2FtfKTyiB9VXps43sj+zwkQQvL/FOhn
-# PmfJePq4vIkArcmFk4CJM7g+Co47BOwmE0R14Zgvu6cpWEBQX2qFN0jfva6lHXB2
-# ufHq3MEFGimpI+mNoBDvq1E6K2s5PlN2xeyvcoyiCXkdDbmGUARj1TbVVWVvuNqa
-# okeZ9+AsQY0WmB4+KwP1SRkijgIXlYDyty0Urj+Xo36HHmlBUyyrfU3JRnCEwAvQ
-# mHmxIrqnxwwaQaxXPY3omP+UiGlLI2Y99R+cdN9zCFMPLZwBEt1vBs2P/5AabOpW
-# lH3tYVxXHzdI0x+1udv/iTucbJVmlpP2GlBwPCTpZtFlBIQvVOGbdkNgF/pZCGuT
-# fkYMIFibQTY0Ps3T5lx7Xk5taFXSE9zeNNi7mRLFAKcxoDPXz2tvz0y/+JRmS3x8
-# fuvTYeY2FDSom/E3su0P7ZNGfiElBooIfvCZptXoUKQy5D82f6WMwJy/GCBedpdb
-# AQRoK5f/ZVtwsi/RdLe6IB10Ye3XJUScrH2tm21u7KRJCLqQoJ2YeULC8bUawUPE
+# AzELBgkqhkiG9w0BBwEwHAYJKoZIhvcNAQkFMQ8XDTI2MDgyODIyMTA1MlowLwYJ
+# KoZIhvcNAQkEMSIEIAKy7JLB5u7KvZw7AtsbYHeNIjPmUZIWJ0u15H3LD2S3MA0G
+# CSqGSIb3DQEBAQUABIICAJQYln3OBjScZGBnvE2N9ZuueortyrnwN0sCeXKvxSpa
+# N+mzcDY+wzWYbM7teR3YPB/jP6PlOSJskj/d+RtAP6kvkzx8/2CnY98TCUCDj2jE
+# oeVRuHZgDFdbOh6IvwjCKzWAvGF3WSCjtIFkfqdJcX08YZqg7hY6Bo6KAuBTunW1
+# /FU5XEJlicQa3sjAIx3lHSPld/xlzV4+M/VYBrZ3GF9kyJpxaAyScUdj7rKPc039
+# 0CC51ljqbHkqaIk14fBZhBBC8NT5A34mb34mnYfkm+LIGDNAuQ34b8tOFty6jgCd
+# 7ClN0xnXt2BgE4Uj7AifRH4KNzKwIzdoBknIy2O9YVuxv8NPNmWZHREuqd98VQPP
+# pqe5kCa0J/Z5XZOXK0pU6Ahl4F0MZdWvYwEsB4zLJOh2XwnR4pmmvTl5kEt0Yjcd
+# 9EVrf4c0CpEtWCU99C4D31bZ36HVcRxbL+4ZYE7+KdxiFzfaB69S4Ogd5WG/yNfd
+# 8kUXzUvrtanfky30llqwQVA0vyX0+5Fp0qlsMNs7HcwYsrGVpitJVeCqPAngSe3P
+# FRe0vUiHooq8NdJHDh4zi6AHBSWX32ucI3qy3cFG+I/YVy1v2Gh4e7ilmjv6K1YV
+# V+6sO17Su8cWfh3fP3NTiSiRxM2KuXQ+wWWORv10uCnRb0xECQrmZGbzVP6yxjyx
 # SIG # End signature block
