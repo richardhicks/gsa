@@ -45,4 +45,4 @@ This project is licensed under the [MIT License](https://github.com/richardhicks
 
 ## Copyright
 
-© 2026 Richard M. Hicks Consulting, Inc. All rights reserved.
+© 2026 Richard M. Hicks Consulting, Inc.
