@@ -1,3 +1,31 @@
+<#PSScriptInfo
+
+.VERSION 1.1
+
+.GUID c427f7b9-719f-41d2-a415-5d5a59bda183
+
+.AUTHOR Richard Hicks
+
+.COMPANYNAME Richard M. Hicks Consulting, Inc.
+
+.COPYRIGHT Copyright (C) 2026 Richard M. Hicks Consulting, Inc. All Rights Reserved.
+
+.LICENSE Licensed under the MIT License. See LICENSE file in the project root for full license information.
+
+.LICENSEURI https://github.com/richardhicks/gsa/blob/main/LICENSE
+
+.PROJECTURI https://github.com/richardhicks/gsa/blob/main/New-GSADomainControllerApp.ps1
+
+.TAGS Entra, PrivateAccess, GlobalSecureAccess, GSA, ZTNA, ZeroTrust, Kerberos, SSO, ActiveDirectory, DomainController, DeviceAccess, MicrosoftGraph
+
+.EXTERNALMODULEDEPENDENCIES ActiveDirectory
+
+.RELEASENOTES
+    1.1 - Binds new applications to the default connector group unless -ConnectorGroupName is specified. Binds connector groups with no active connectors, with a warning. Removes -SkipConnectorCheck. Adds -EnableDeviceAccess. Fixes an error that stopped the script while hiding new applications from users.
+    1.0 - Initial release.
+
+#>
+
 <#
 
 .SYNOPSIS
@@ -15,6 +43,10 @@
 
     The application is an infrastructure service, so the script hides it from users (My Apps and the Microsoft 365 app launcher) and requires assignment. The script does not assign any users or groups. Review the application in the Entra admin center and assign synchronized users or groups when approved.
 
+    By default, the application is bound to the default connector group, even if the group has no active connectors. The script finds the default group by its isDefault property, so it is found even if it was renamed. If the default group has no active connectors, the script warns that the application must be reassigned to the connector group for the domain controllers' AD site when that group is ready. If the default group has active connectors, the summary notes that best practice is to use the default group only for staging. Use -ConnectorGroupName to bind the application to another group instead.
+
+    Use -EnableDeviceAccess to turn on 'Enable Device Access with Global Secure Access' for the application. Device Access lets Microsoft Entra joined and hybrid joined Windows devices reach the domain controllers before a user signs in. After the script runs, add the application to a Device Access profile and assign the profile to devices. Device Access is in preview.
+
     Microsoft recommends publishing only the domain controllers in the Active Directory site where the Private Access connectors are installed. By default, you supply those domain controllers with -DomainController. Use -AllDomainControllers to publish every domain controller in the forest instead.
 
     If an application with the same name exists, the script stops unless -UpdateExisting is specified. With -UpdateExisting, the script adds missing segments, reports segments that differ or are not part of this run, and never deletes anything. It never moves the application to another connector group, and it keeps an administrator's changes to the hidden and assignment required settings unless -ResetAppSettings is specified. Rerun with -UpdateExisting to finish an application after a partial failure.
@@ -26,9 +58,9 @@
     Publishes every domain controller in every domain of the forest instead of a supplied list. Intended for single-site environments, or for administrators who will delete segments for domain controllers outside the connectors' AD site before assigning the application.
 
 .PARAMETER ConnectorGroupName
-    The name of the private network connector group to bind to a new application. The group must have at least one active connector, unless -SkipConnectorCheck is specified. Required unless -UpdateExisting is specified.
+    The name of the private network connector group to bind to a new application. Optional. If omitted, the application is bound to the default connector group, found by its isDefault property. The application is bound to the group even if it has no active connectors, with a warning. This lets you stage the application before connectors are installed.
 
-    With -UpdateExisting, this parameter is ignored and the application stays in its current connector group. The only exception is an existing application with no connector group, such as one left by a run that stopped early, which is bound to this group.
+    With -UpdateExisting, this parameter is ignored and the application stays in its current connector group. The only exception is an existing application with no connector group, such as one left by a run that stopped early, which is bound to this group, or to the default connector group if this parameter is omitted.
 
 .PARAMETER ApplicationName
     The display name of the enterprise application. The default is 'Enterprise Domain Controllers'.
@@ -37,15 +69,17 @@
     The tenant ID (GUID) or a verified domain name of the Microsoft Entra tenant. Optional. If omitted, the script uses the tenant of the account you sign in with.
 
 .PARAMETER UpdateExisting
-    Updates an existing application with the same name instead of stopping. Adds missing segments, re-applies the Private Access setting, and reports segments that differ or are not part of this run. Nothing is deleted.
+    Updates an existing application with the same name instead of stopping. Adds missing segments, re-applies the Private Access setting, and reports segments that differ or are not part of this run. Nothing is deleted, and Device Access is never turned off.
 
     The connector group is never changed. If 'Visible to users' or 'Assignment required' differ from the defaults this script sets, a warning is shown and the settings are left as they are. Use -ResetAppSettings to restore them.
 
 .PARAMETER ResetAppSettings
     With -UpdateExisting, hides the application from users and requires assignment again, undoing changes made in the Entra admin center. New applications always get these settings, so this switch only affects existing applications.
 
-.PARAMETER SkipConnectorCheck
-    Binds the application to the connector group even if the group has no active connectors, with a warning instead of an error. Use this to stage the application before connectors are installed, or to bind it to a placeholder group and move it later. The connector group must still exist. To move the application to another group later, change the group in the Entra admin center. -UpdateExisting never moves it.
+.PARAMETER EnableDeviceAccess
+    Turns on 'Enable Device Access with Global Secure Access' for the application, so Microsoft Entra joined and hybrid joined Windows devices can reach the domain controllers before a user signs in. Works with new applications and, with -UpdateExisting, existing ones. The script reads the setting back to confirm it was applied. If it can't be enabled, the script warns, still adds the segments, and exits with code 1.
+
+    Device Access also requires a Device Access profile that includes the application and is assigned to devices. The script does not create the profile. Device Access is in preview.
 
 .INPUTS
     None.
@@ -54,19 +88,34 @@
     System.Management.Automation.PSCustomObject
 
 .EXAMPLE
+    .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2
+
+    Creates the 'Enterprise Domain Controllers' application, binds it to the default connector group, and publishes dc1 and dc2.
+
+.EXAMPLE
     .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -ConnectorGroupName 'HQ Connectors'
 
     Creates the 'Enterprise Domain Controllers' application, binds it to the 'HQ Connectors' connector group, and publishes dc1 and dc2.
 
 .EXAMPLE
-    .\New-GSADomainControllerApp.ps1 -DomainController dc1.corp.example.com, dc2.corp.example.com -ConnectorGroupName 'HQ Connectors' -WhatIf
+    .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -EnableDeviceAccess
 
-    Validates the domain controllers and the connector group, and shows the application and segments that would be created, without making changes.
+    Creates the application in the default connector group, publishes dc1 and dc2, and enables Device Access so devices can reach the domain controllers before a user signs in.
 
 .EXAMPLE
-    .\New-GSADomainControllerApp.ps1 -AllDomainControllers -ConnectorGroupName 'HQ Connectors'
+    .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -UpdateExisting -EnableDeviceAccess
 
-    Publishes every domain controller in the forest. Delete segments for domain controllers outside the connectors' AD site before assigning the application.
+    Enables Device Access on the existing application and adds any missing segments for dc1 and dc2.
+
+.EXAMPLE
+    .\New-GSADomainControllerApp.ps1 -DomainController dc1.corp.example.com, dc2.corp.example.com -WhatIf
+
+    Validates the domain controllers and finds the default connector group, and shows the application and segments that would be created, without making changes.
+
+.EXAMPLE
+    .\New-GSADomainControllerApp.ps1 -AllDomainControllers
+
+    Publishes every domain controller in the forest to an application bound to the default connector group. Delete segments for domain controllers outside the connectors' AD site before assigning the application.
 
 .EXAMPLE
     .\New-GSADomainControllerApp.ps1 -DomainController dc3 -UpdateExisting
@@ -79,11 +128,6 @@
     Adds any missing segments for dc1 and dc2, and hides the existing application from users and requires assignment again.
 
 .EXAMPLE
-    .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -ConnectorGroupName 'Default' -SkipConnectorCheck
-
-    Creates the application and binds it to the 'Default' connector group, even though the group has no active connectors yet.
-
-.EXAMPLE
     .\New-GSADomainControllerApp.ps1 -DomainController dc5, dc6 -ConnectorGroupName 'Branch Connectors' -ApplicationName 'Enterprise Domain Controllers - Branch'
 
     Creates a separate application for the domain controllers in another site, bound to that site's connector group.
@@ -94,10 +138,13 @@
 .LINK
     https://learn.microsoft.com/en-us/graph/tutorial-entra-private-access
 
+.LINK
+    https://learn.microsoft.com/en-us/entra/global-secure-access/how-to-create-device-access-profile
+
 .NOTES
-    Version:        1.0
+    Version:        1.1
     Creation Date:  November 25, 2026
-    Last Updated:   November 25, 2026
+    Last Updated:   December 1, 2026
     Author:         Richard Hicks
     Organization:   Richard M. Hicks Consulting, Inc.
     Contact:        rich@richardhicks.com
@@ -107,7 +154,8 @@
     - The ActiveDirectory module (RSAT) and the Microsoft.Graph.Authentication module.
     - An account with the Application Administrator and Global Secure Access Administrator roles.
     - Delegated Microsoft Graph permissions: Application.ReadWrite.All, Directory.ReadWrite.All (connector groups), and NetworkAccess.Read.All (forwarding profile check).
-    - A private network connector group with at least one active connector.
+    - An active private network connector in the application's connector group before clients can reach the domain controllers. The application can be created before connectors are installed.
+    - For -EnableDeviceAccess: Microsoft Entra joined or hybrid joined Windows devices with a Global Secure Access client that supports Device Access. Domain-joined-only devices aren't supported.
 
     This script uses the Microsoft Graph beta endpoint, which can change without notice.
 
@@ -133,7 +181,7 @@ Param (
     [string]$TenantId,
     [switch]$UpdateExisting,
     [switch]$ResetAppSettings,
-    [switch]$SkipConnectorCheck
+    [switch]$EnableDeviceAccess
 
 )
 
@@ -265,41 +313,58 @@ Function Get-GraphErrorMessage {
 
 }
 
-# Find a connector group by name and confirm it has an active connector
+# Find a connector group by name, or the default connector group, and check for an active connector
 Function Resolve-ConnectorGroup {
 
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName = 'Name')]
 
     Param (
 
-        [Parameter(Mandatory)]
+        [Parameter(Mandatory, ParameterSetName = 'Name')]
         [string]$Name,
+        [Parameter(Mandatory, ParameterSetName = 'Default')]
+        [switch]$Default,
         [Parameter(Mandatory)]
-        [string]$GraphBaseUri,
-        [switch]$AllowNoActiveConnector
+        [string]$GraphBaseUri
 
     )
 
-    $Groups = @(Get-GraphCollection -Uri "$GraphBaseUri/onPremisesPublishingProfiles/applicationProxy/connectorGroups" | Where-Object { $_.name -eq $Name })
+    $AllGroups = @(Get-GraphCollection -Uri "$GraphBaseUri/onPremisesPublishingProfiles/applicationProxy/connectorGroups")
 
-    If ($Groups.Count -eq 0) { Throw "Connector group '$Name' was not found. No changes were made." }
-    If ($Groups.Count -gt 1) { Throw "More than one connector group is named '$Name'. Rename one of them and run the script again. No changes were made." }
+    If ($Default) {
+
+        # Match on the isDefault property, so a renamed default group is still found
+        $Groups = @($AllGroups | Where-Object { $_.isDefault -eq $true })
+
+        If ($Groups.Count -eq 0) { Throw 'The default connector group was not found. Use -ConnectorGroupName to specify a connector group. No changes were made.' }
+        If ($Groups.Count -gt 1) { Throw 'More than one connector group is marked as the default. Use -ConnectorGroupName to specify a connector group. No changes were made.' }
+
+        Write-Verbose "Found the default connector group '$($Groups[0].name)'."
+
+    }
+
+    Else {
+
+        $Groups = @($AllGroups | Where-Object { $_.name -eq $Name })
+
+        If ($Groups.Count -eq 0) { Throw "Connector group '$Name' was not found. No changes were made." }
+        If ($Groups.Count -gt 1) { Throw "More than one connector group is named '$Name'. Rename one of them and run the script again. No changes were made." }
+
+    }
 
     $Group = $Groups[0]
     $Connectors = @(Get-GraphCollection -Uri "$GraphBaseUri/onPremisesPublishingProfiles/applicationProxy/connectorGroups/$($Group.id)/members")
     $ActiveConnectors = @($Connectors | Where-Object { $_.status -eq 'active' })
+    $Group['activeConnectorCount'] = $ActiveConnectors.Count
 
-    If ($ActiveConnectors.Count -eq 0) {
+    # Any group is used even with no active connectors. The summary reports it for the default group
+    If ($ActiveConnectors.Count -eq 0 -and -not $Default) {
 
-        $NoConnectorMessage = "Connector group '$Name' has no active connectors ($($Connectors.Count) connector(s) in the group)."
-
-        If (-not $AllowNoActiveConnector) { Throw "$NoConnectorMessage Use -SkipConnectorCheck to bind the application to it anyway. No changes were made." }
-
-        Write-Warning "$NoConnectorMessage Clients can't reach the domain controllers until the group has an active connector, or the application is moved to another group."
+        Write-Warning "Connector group '$($Group.name)' has no active connectors ($($Connectors.Count) connector(s) in the group). Clients can't reach the domain controllers until the group has an active connector."
 
     }
 
-    Write-Verbose "Connector group '$Name' ($($Group.id)) has $($ActiveConnectors.Count) active connector(s)."
+    Write-Verbose "Connector group '$($Group.name)' ($($Group.id)) has $($ActiveConnectors.Count) active connector(s)."
     Return $Group
 
 }
@@ -386,13 +451,6 @@ Function Test-IPv4Address {
 #EndRegion
 
 Try {
-
-    # Creating an application needs a connector group. Fail before reading AD or signing in
-    If (-not $UpdateExisting -and -not $ConnectorGroupName) {
-
-        Throw '-ConnectorGroupName is required unless -UpdateExisting is specified. No changes were made.'
-
-    }
 
     $GraphBeta = 'https://graph.microsoft.com/beta'
     $CustomAppTemplateId = '8adf8e6e-67b2-4cf2-a259-e3dc5476c621'
@@ -630,16 +688,24 @@ Try {
     $AppObjectId = $null
     $SpObjectId = $null
     $AppCreated = $false
+    $AppSettingsApplied = $false
     $NeedsPublishing = $true
     $ConnectorGroup = $null
     $BoundGroupName = '(none)'
+    $BoundGroupIsDefault = $false
+    $BoundActiveConnectors = $null
+    $DeviceAccessEnabled = $false
+    $DeviceAccessStatus = 'Not enabled'
+
+    # Without -ConnectorGroupName, use the default connector group, even if it has no active connectors
+    $GroupParams = @{ GraphBaseUri = $GraphBeta }
+
+    If ($ConnectorGroupName) { $GroupParams['Name'] = $ConnectorGroupName } Else { $GroupParams['Default'] = $true }
 
     # A new application needs a connector group. Resolve it before making any changes
     If ($IsNewApp) {
 
-        If (-not $ConnectorGroupName) { Throw "Application '$ApplicationName' does not exist, so -ConnectorGroupName is required to create it. No changes were made." }
-
-        $ConnectorGroup = Resolve-ConnectorGroup -Name $ConnectorGroupName -GraphBaseUri $GraphBeta -AllowNoActiveConnector:$SkipConnectorCheck
+        $ConnectorGroup = Resolve-ConnectorGroup @GroupParams
 
     }
 
@@ -659,6 +725,14 @@ Try {
 
         $NeedsPublishing = -not ($Publishing.applicationType -eq 'nonwebapp' -and $Publishing.isAccessibleViaZTNAClient)
 
+        # Device Access is never turned off. An application that already has it is reported as enabled
+        If ($Publishing.isDeviceAccessEnabled -eq $true) {
+
+            $DeviceAccessEnabled = $true
+            $DeviceAccessStatus = 'Enabled'
+
+        }
+
         # Never move an existing application to another connector group. A missing connector group returns 404
         Try {
 
@@ -675,6 +749,24 @@ Try {
         If ($CurrentGroup.id) {
 
             $BoundGroupName = If ($CurrentGroup.name) { $CurrentGroup.name } Else { $CurrentGroup.id }
+            $BoundGroupIsDefault = $CurrentGroup.isDefault -eq $true
+
+            # Count active connectors in the default group for the summary
+            If ($BoundGroupIsDefault) {
+
+                Try {
+
+                    $BoundActiveConnectors = @(Get-GraphCollection -Uri "$GraphBeta/onPremisesPublishingProfiles/applicationProxy/connectorGroups/$($CurrentGroup.id)/members" | Where-Object { $_.status -eq 'active' }).Count
+
+                }
+
+                Catch {
+
+                    Write-Warning "Unable to read the connectors in the default connector group. $(Get-GraphErrorMessage -ErrorRecord $_)"
+
+                }
+
+            }
 
             If ($ConnectorGroupName -and $ConnectorGroupName -ne $BoundGroupName) {
 
@@ -685,16 +777,10 @@ Try {
         }
 
         # An earlier run may have stopped before binding a connector group. Binding one is not a move
-        ElseIf ($ConnectorGroupName) {
-
-            Write-Warning "The application has no connector group. It will be bound to '$ConnectorGroupName'."
-            $ConnectorGroup = Resolve-ConnectorGroup -Name $ConnectorGroupName -GraphBaseUri $GraphBeta -AllowNoActiveConnector:$SkipConnectorCheck
-
-        }
-
         Else {
 
-            Write-Warning 'The application has no connector group. Bind one in the Entra admin center, or rerun with -ConnectorGroupName.'
+            $ConnectorGroup = Resolve-ConnectorGroup @GroupParams
+            Write-Warning "The application has no connector group. It will be bound to '$($ConnectorGroup.name)'."
 
         }
 
@@ -754,6 +840,79 @@ Try {
 
     }
 
+    # Device Access lets Windows devices reach the domain controllers before a user signs in
+    If ($EnableDeviceAccess -and -not $DeviceAccessEnabled) {
+
+        If ($PSCmdlet.ShouldProcess($ApplicationName, 'Enable Device Access with Global Secure Access')) {
+
+            # Send the Private Access settings with the change, so the update can't clear them
+            $DeviceAccessRequest = @{
+
+                Method = 'PATCH'
+                Uri    = "$GraphBeta/applications/$AppObjectId"
+                Body   = @{
+
+                    onPremisesPublishing = @{
+
+                        applicationType           = 'nonwebapp'
+                        isAccessibleViaZTNAClient = $true
+                        isDeviceAccessEnabled     = $true
+
+                    }
+
+                }
+
+            }
+
+            # Device Access is in preview. Record a failure and keep going, so the segments are still added
+            Try {
+
+                Invoke-GraphRequestWithRetry -Request $DeviceAccessRequest | Out-Null
+
+                # Read the setting back to confirm the service applied it
+                $VerifyRequest = @{
+
+                    Method = 'GET'
+                    Uri    = "$GraphBeta/applications/$($AppObjectId)?`$select=onPremisesPublishing"
+
+                }
+
+                $Verify = Invoke-GraphRequestWithRetry -Request $VerifyRequest
+
+                If ($Verify.onPremisesPublishing.isDeviceAccessEnabled -eq $true) {
+
+                    $DeviceAccessEnabled = $true
+                    $DeviceAccessStatus = 'Enabled'
+                    Write-Verbose 'Enabled Device Access with Global Secure Access.'
+
+                }
+
+                Else {
+
+                    $DeviceAccessStatus = 'Not confirmed'
+                    Write-Warning "Device Access was requested, but '$ApplicationName' does not report it as enabled. Check 'Enable Device Access with Global Secure Access' in the application's network access properties in the Entra admin center."
+
+                }
+
+            }
+
+            Catch {
+
+                $DeviceAccessStatus = 'Failed'
+                Write-Warning "Unable to enable Device Access on '$ApplicationName'. $(Get-GraphErrorMessage -ErrorRecord $_) Device Access is in preview and may not be available in this tenant."
+
+            }
+
+        }
+
+        Else {
+
+            $DeviceAccessStatus = '(not enabled, -WhatIf)'
+
+        }
+
+    }
+
     # Bind the connector group (new applications, or existing ones with no group)
     If ($ConnectorGroup -and $PSCmdlet.ShouldProcess($ApplicationName, "Bind connector group '$($ConnectorGroup.name)'")) {
 
@@ -767,6 +926,8 @@ Try {
 
         Invoke-GraphRequestWithRetry -Request $ConnectorGroupRequest | Out-Null
         $BoundGroupName = $ConnectorGroup.name
+        $BoundGroupIsDefault = $ConnectorGroup.isDefault -eq $true
+        $BoundActiveConnectors = $ConnectorGroup.activeConnectorCount
         Write-Verbose "Bound connector group '$($ConnectorGroup.name)'."
 
     }
@@ -774,6 +935,19 @@ Try {
     ElseIf ($ConnectorGroup) {
 
         $BoundGroupName = "$($ConnectorGroup.name) (not bound, -WhatIf)"
+        $BoundGroupIsDefault = $ConnectorGroup.isDefault -eq $true
+        $BoundActiveConnectors = $ConnectorGroup.activeConnectorCount
+
+    }
+
+    If ($BoundGroupIsDefault) {
+
+        $DefaultGroupName = $ConnectorGroup.name
+
+        If (-not $DefaultGroupName) { $DefaultGroupName = $BoundGroupName }
+
+        # Mark a renamed default group. 'Default [default]' would be redundant
+        If ($DefaultGroupName -ne 'Default') { $BoundGroupName += ' [default]' }
 
     }
 
@@ -791,11 +965,15 @@ Try {
         }
 
         $Sp = Invoke-GraphRequestWithRetry -Request $SpRequest
-        $Tags = @($Sp.tags | Where-Object { $_ })
+
+        # Cast to [string[]] so the tags serialize as strings, not PSObject wrappers from the pipeline
+        [string[]]$Tags = @($Sp.tags | Where-Object { $_ })
 
         # PATCH replaces the whole tags list, so keep the tags the template set
-        If ($Tags -notcontains 'HideApp') { $SpChanges['tags'] = @($Tags + 'HideApp') }
+        If ($Tags -notcontains 'HideApp') { $SpChanges['tags'] = [string[]]($Tags + 'HideApp') }
         If (-not $Sp.appRoleAssignmentRequired) { $SpChanges['appRoleAssignmentRequired'] = $true }
+
+        If ($SpChanges.Count -eq 0) { Write-Verbose 'The application is already hidden from users and requires assignment.' }
 
     }
 
@@ -824,6 +1002,7 @@ Try {
             }
 
             Invoke-GraphRequestWithRetry -Request $HideRequest | Out-Null
+            $AppSettingsApplied = $true
             Write-Verbose 'The application is hidden from users and requires assignment.'
 
         }
@@ -978,6 +1157,7 @@ Try {
     Write-Information "Application ID:     $(If ($AppObjectId) { $AppObjectId } Else { '(not created, -WhatIf)' })" -InformationAction Continue
     Write-Information "Service principal:  $(If ($SpObjectId) { $SpObjectId } Else { '(not created, -WhatIf)' })" -InformationAction Continue
     Write-Information "Connector group:    $BoundGroupName" -InformationAction Continue
+    Write-Information "Device access:      $DeviceAccessStatus" -InformationAction Continue
     Write-Information '' -InformationAction Continue
     # A dry run has no next steps beyond running it for real
     If ($WhatIfPreference) {
@@ -993,6 +1173,26 @@ Try {
         Write-Information ' - The application is NOT assigned to anyone. Review it in the Entra admin center (Global Secure Access > Applications > Enterprise applications), then assign synchronized users or groups if approved.' -InformationAction Continue
         Write-Information ' - Confirm Private DNS is enabled in Quick Access with the forest''s DNS suffixes.' -InformationAction Continue
 
+        If ($DeviceAccessEnabled) {
+
+            Write-Information ' - Add the application to a Device Access profile and assign the profile to Microsoft Entra joined or hybrid joined Windows devices. If Private DNS is configured in Quick Access, also enable Device Access on Quick Access and include it in the profile.' -InformationAction Continue
+
+        }
+
+        # The default group should be a staging group. Active connectors there mean it is carrying traffic
+        If ($BoundGroupIsDefault -and $BoundActiveConnectors -gt 0) {
+
+            Write-Information " - The application is assigned to the default connector group '$DefaultGroupName', which has $BoundActiveConnectors active connector(s). Best practice is to use the default group only for staging. Consider moving these connectors to a connector group for their AD site, then reassigning the application to that group." -InformationAction Continue
+
+        }
+
+    }
+
+    If ($BoundGroupIsDefault -and $BoundActiveConnectors -eq 0) {
+
+        $AssignedText = If ($ConnectorGroup -and $WhatIfPreference) { 'would be assigned' } Else { 'is assigned' }
+        Write-Warning "The application $AssignedText to the default connector group '$DefaultGroupName', which has no active connectors. Clients can't reach the domain controllers until the application is reassigned to the connector group for the domain controllers' AD site. Reassign it in the Entra admin center when that group is ready."
+
     }
 
     If ($AllDomainControllers) {
@@ -1004,6 +1204,13 @@ Try {
     If ($FailedCount -gt 0) {
 
         Write-Warning "$FailedCount segment(s) failed. Fix the cause shown above, then rerun the script with -UpdateExisting to add the missing segments."
+        $ExitCode = 1
+
+    }
+
+    If ($DeviceAccessStatus -in 'Failed', 'Not confirmed') {
+
+        Write-Warning 'Device Access is not enabled. Fix the cause shown above, then rerun the script with -UpdateExisting -EnableDeviceAccess, or enable it in the Entra admin center.'
         $ExitCode = 1
 
     }
@@ -1038,7 +1245,9 @@ Catch {
     # Point to the recovery path when the application was created but setup did not finish
     If ($AppCreated) {
 
-        Write-Warning "The application '$ApplicationName' was created but setup did not finish. Fix the cause, then rerun the script with -UpdateExisting."
+        # Without -ResetAppSettings, a rerun keeps the template's visible, no-assignment settings
+        $RecoverySwitches = If ($AppSettingsApplied) { '-UpdateExisting' } Else { '-UpdateExisting -ResetAppSettings' }
+        Write-Warning "The application '$ApplicationName' was created but setup did not finish. Fix the cause, then rerun the script with $RecoverySwitches."
 
     }
 

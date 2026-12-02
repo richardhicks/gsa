@@ -52,20 +52,63 @@ Because the application is an infrastructure service, the script hides it from M
 
 Microsoft recommends publishing only the domain controllers in the Active Directory site where the connectors are installed, so by default you supply them with `-DomainController`. Use `-AllDomainControllers` to publish every domain controller in the forest instead.
 
-If an application with the same name exists, the script stops unless `-UpdateExisting` is specified. With `-UpdateExisting`, it adds missing segments and reports segments that differ, but never deletes anything or moves the application to another connector group. Use `-ResetAppSettings` to restore the hidden and assignment required settings, and `-SkipConnectorCheck` to bind to a connector group that has no active connectors yet. The script supports `-WhatIf`.
+#### Installation
+
+The script is published in the [PowerShell Gallery](https://www.powershellgallery.com/packages/New-GSADomainControllerApp). Install it with either command:
 
 ```
-# Create the application for two domain controllers
+# PowerShellGet
+Install-Script -Name New-GSADomainControllerApp
+
+# PSResourceGet
+Install-PSResource -Name New-GSADomainControllerApp
+```
+
+Either command also installs the Microsoft.Graph.Authentication module if it is missing. The ActiveDirectory module is not available in the PowerShell Gallery. Install it with RSAT, for example `Add-WindowsCapability -Online -Name Rsat.ActiveDirectory.DS-LDS.Tools~~~~0.0.1.0` on Windows clients or `Install-WindowsFeature -Name RSAT-AD-PowerShell` on Windows Server.
+
+Installed scripts are saved to the PowerShell scripts folder. When that folder is in your `PATH` (`Install-Script` offers to add it the first time), you can run `New-GSADomainControllerApp.ps1` from any location. To update to the latest version, run `Update-Script -Name New-GSADomainControllerApp` or `Update-PSResource -Name New-GSADomainControllerApp`. You can also download the script directly from this repository.
+
+#### Connector group
+
+By default, the application is bound to the default connector group. The script finds the group by its `isDefault` property, so it works even if the group was renamed. Use `-ConnectorGroupName` to bind the application to a different group. The application is bound even if the group has no active connectors, so you can create it before the connectors are installed. In that case, the script shows a warning.
+
+When the application is in the default connector group, the summary helps you plan the next step:
+
+- If the default group has no active connectors, a warning reminds you to reassign the application to the connector group for the domain controllers' AD site when that group is ready.
+- If the default group has active connectors, the next steps note that best practice is to use the default group only for staging. Consider moving those connectors to a connector group for their AD site.
+
+#### Device Access
+
+Use `-EnableDeviceAccess` to turn on **Enable Device Access with Global Secure Access** for the application. Device Access lets Microsoft Entra joined and hybrid joined Windows devices reach the domain controllers before a user signs in. The script reads the setting back to confirm it was applied. If the setting can't be enabled, for example because the preview isn't available in the tenant, the script warns, still adds the segments, and exits with code 1. Afterward, add the application to a Device Access profile and assign the profile to devices. The script does not create the profile. Device Access is in preview.
+
+#### Updating an existing application
+
+If an application with the same name exists, the script stops unless `-UpdateExisting` is specified. With `-UpdateExisting`, it adds missing segments and reports segments that differ. It never deletes anything, never moves the application to another connector group, and never turns off Device Access. Use `-ResetAppSettings` to restore the hidden and assignment required settings, and `-EnableDeviceAccess` to turn on Device Access for an existing application. The script supports `-WhatIf`.
+
+```
+# Create the application for two domain controllers in the default connector group
+.\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2
+
+# Create the application in a specific connector group
 .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -ConnectorGroupName 'HQ Connectors'
 
+# Create the application with Device Access enabled
+.\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -EnableDeviceAccess
+
 # Preview the changes without making them
-.\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -ConnectorGroupName 'HQ Connectors' -WhatIf
+.\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -WhatIf
 
 # Add a domain controller to the existing application
 .\New-GSADomainControllerApp.ps1 -DomainController dc3 -UpdateExisting
+
+# Enable Device Access on the existing application
+.\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -UpdateExisting -EnableDeviceAccess
 ```
 
-More information: [Use Kerberos SSO with Microsoft Entra Private Access](https://learn.microsoft.com/en-us/entra/global-secure-access/how-to-configure-kerberos-sso#publish-domain-controllers)
+More information:
+
+- [Use Kerberos SSO with Microsoft Entra Private Access](https://learn.microsoft.com/en-us/entra/global-secure-access/how-to-configure-kerberos-sso#publish-domain-controllers)
+- [Create a Device Access profile](https://learn.microsoft.com/en-us/entra/global-secure-access/how-to-create-device-access-profile)
 
 ### Set-PncDynamicPortRange.ps1
 
@@ -88,7 +131,8 @@ More information: [Preventing Port Exhaustion on Entra Private Network Connector
   - The ActiveDirectory module (RSAT) and the Microsoft.Graph.Authentication module (version 2.0.0 or later).
   - An account with the Application Administrator and Global Secure Access Administrator roles.
   - Delegated Microsoft Graph permissions: `Application.ReadWrite.All`, `Directory.ReadWrite.All`, and `NetworkAccess.Read.All`.
-  - A private network connector group with at least one active connector, unless `-SkipConnectorCheck` is used.
+  - An active private network connector in the application's connector group before clients can reach the domain controllers. The application can be created before connectors are installed.
+  - For `-EnableDeviceAccess`: Microsoft Entra joined or hybrid joined Windows devices with a Global Secure Access client that supports Device Access. Devices that are only domain joined aren't supported.
   - The script uses the Microsoft Graph beta endpoint, which can change without notice.
 
 ## Author
