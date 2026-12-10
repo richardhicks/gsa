@@ -1,6 +1,6 @@
 <#PSScriptInfo
 
-.VERSION 1.1
+.VERSION 1.2
 
 .GUID c427f7b9-719f-41d2-a415-5d5a59bda183
 
@@ -21,6 +21,7 @@
 .EXTERNALMODULEDEPENDENCIES ActiveDirectory
 
 .RELEASENOTES
+    1.2 - Creates new applications with 'Enable access with Global Secure Access client' turned off, so their segments are not delivered to clients before users are assigned. Adds -EnableClientAccess to turn it on after review. -UpdateExisting no longer turns client access back on. Enabling Device Access keeps the current client access setting.
     1.1 - Binds new applications to the default connector group unless -ConnectorGroupName is specified. Binds connector groups with no active connectors, with a warning. Removes -SkipConnectorCheck. Adds -EnableDeviceAccess. Fixes an error that stopped the script while hiding new applications from users.
     1.0 - Initial release.
 
@@ -29,7 +30,7 @@
 <#
 
 .SYNOPSIS
-    Creates a hidden, unassigned Global Secure Access (Microsoft Entra Private Access) enterprise application that publishes Active Directory domain controllers to support Kerberos SSO.
+    Creates a hidden, unassigned Global Secure Access (Microsoft Entra Private Access) enterprise application, with client access turned off, that publishes Active Directory domain controllers to support Kerberos SSO.
 
 .DESCRIPTION
     This script builds the domain controller publishing described in Microsoft's guidance for Kerberos SSO with Private Access. It creates a Global Secure Access enterprise application, binds it to a private network connector group, and adds application segments for each domain controller.
@@ -43,19 +44,21 @@
 
     The application is an infrastructure service, so the script hides it from users (My Apps and the Microsoft 365 app launcher) and requires assignment. The script does not assign any users or groups. Review the application in the Entra admin center and assign synchronized users or groups when approved.
 
+    The script also creates the application with 'Enable access with Global Secure Access client' (isAccessibleViaZTNAClient) turned off. A Private Access application's segments are delivered to every Global Secure Access client enabled for Private Access as soon as client access is on, even if no one is assigned. Clients then capture traffic to the domain controllers, and users who are not assigned are blocked and see access notifications. Review the segments, assign users or groups, then rerun the script with -UpdateExisting -EnableClientAccess, or turn the setting on in the application's network access properties.
+
     By default, the application is bound to the default connector group, even if the group has no active connectors. The script finds the default group by its isDefault property, so it is found even if it was renamed. If the default group has no active connectors, the script warns that the application must be reassigned to the connector group for the domain controllers' AD site when that group is ready. If the default group has active connectors, the summary notes that best practice is to use the default group only for staging. Use -ConnectorGroupName to bind the application to another group instead.
 
     Use -EnableDeviceAccess to turn on 'Enable Device Access with Global Secure Access' for the application. Device Access lets Microsoft Entra joined and hybrid joined Windows devices reach the domain controllers before a user signs in. After the script runs, add the application to a Device Access profile and assign the profile to devices. Device Access is in preview.
 
     Microsoft recommends publishing only the domain controllers in the Active Directory site where the Private Access connectors are installed. By default, you supply those domain controllers with -DomainController. Use -AllDomainControllers to publish every domain controller in the forest instead.
 
-    If an application with the same name exists, the script stops unless -UpdateExisting is specified. With -UpdateExisting, the script adds missing segments, reports segments that differ or are not part of this run, and never deletes anything. It never moves the application to another connector group, and it keeps an administrator's changes to the hidden and assignment required settings unless -ResetAppSettings is specified. Rerun with -UpdateExisting to finish an application after a partial failure.
+    If an application with the same name exists, the script stops unless -UpdateExisting is specified. With -UpdateExisting, the script adds missing segments, reports segments that differ or are not part of this run, and never deletes anything. It never moves the application to another connector group, never turns client access or Device Access off or on unless asked, and it keeps an administrator's changes to the hidden and assignment required settings unless -ResetAppSettings is specified. Rerun with -UpdateExisting to finish an application after a partial failure.
 
 .PARAMETER DomainController
     One or more domain controllers to publish, by short name or FQDN. Each name is looked up in every domain in the forest. The script stops before making changes if any name is not a domain controller, matches more than one domain controller, or has no IPv4 address in Active Directory.
 
 .PARAMETER AllDomainControllers
-    Publishes every domain controller in every domain of the forest instead of a supplied list. Intended for single-site environments, or for administrators who will delete segments for domain controllers outside the connectors' AD site before assigning the application.
+    Publishes every domain controller in every domain of the forest instead of a supplied list. Intended for single-site environments, or for administrators who will delete segments for domain controllers outside the connectors' AD site before enabling client access.
 
 .PARAMETER ConnectorGroupName
     The name of the private network connector group to bind to a new application. Optional. If omitted, the application is bound to the default connector group, found by its isDefault property. The application is bound to the group even if it has no active connectors, with a warning. This lets you stage the application before connectors are installed.
@@ -69,7 +72,7 @@
     The tenant ID (GUID) or a verified domain name of the Microsoft Entra tenant. Optional. If omitted, the script uses the tenant of the account you sign in with.
 
 .PARAMETER UpdateExisting
-    Updates an existing application with the same name instead of stopping. Adds missing segments, re-applies the Private Access setting, and reports segments that differ or are not part of this run. Nothing is deleted, and Device Access is never turned off.
+    Updates an existing application with the same name instead of stopping. Adds missing segments and reports segments that differ or are not part of this run. Nothing is deleted. Client access and Device Access keep their current settings unless -EnableClientAccess or -EnableDeviceAccess is specified, and neither is ever turned off.
 
     The connector group is never changed. If 'Visible to users' or 'Assignment required' differ from the defaults this script sets, a warning is shown and the settings are left as they are. Use -ResetAppSettings to restore them.
 
@@ -81,6 +84,13 @@
 
     Device Access also requires a Device Access profile that includes the application and is assigned to devices. The script does not create the profile. Device Access is in preview.
 
+    Enabling Device Access does not change client access. The script sends the current client access setting with the change.
+
+.PARAMETER EnableClientAccess
+    Turns on 'Enable access with Global Secure Access client' (isAccessibleViaZTNAClient) for the application, so Global Secure Access clients receive its segments. Use it with -UpdateExisting after you review the segments and assign users or groups. Client access is turned on after segments are added, and the script reads the setting back to confirm it was applied.
+
+    The script warns if no users or groups are assigned, because every client enabled for Private Access then receives the segments and blocks users from the domain controllers. If client access can't be enabled, the script warns and exits with code 1.
+
 .INPUTS
     None.
 
@@ -90,7 +100,12 @@
 .EXAMPLE
     .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2
 
-    Creates the 'Enterprise Domain Controllers' application, binds it to the default connector group, and publishes dc1 and dc2.
+    Creates the 'Enterprise Domain Controllers' application, binds it to the default connector group, and publishes dc1 and dc2. Client access is off until you enable it.
+
+.EXAMPLE
+    .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -UpdateExisting -EnableClientAccess
+
+    After the segments are reviewed and users or groups are assigned, adds any missing segments for dc1 and dc2 and turns on client access, so Global Secure Access clients receive the segments.
 
 .EXAMPLE
     .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -ConnectorGroupName 'HQ Connectors'
@@ -115,7 +130,7 @@
 .EXAMPLE
     .\New-GSADomainControllerApp.ps1 -AllDomainControllers
 
-    Publishes every domain controller in the forest to an application bound to the default connector group. Delete segments for domain controllers outside the connectors' AD site before assigning the application.
+    Publishes every domain controller in the forest to an application bound to the default connector group. Delete segments for domain controllers outside the connectors' AD site before enabling client access.
 
 .EXAMPLE
     .\New-GSADomainControllerApp.ps1 -DomainController dc3 -UpdateExisting
@@ -142,9 +157,9 @@
     https://learn.microsoft.com/en-us/entra/global-secure-access/how-to-create-device-access-profile
 
 .NOTES
-    Version:        1.1
+    Version:        1.2
     Creation Date:  November 25, 2026
-    Last Updated:   December 1, 2026
+    Last Updated:   December 9, 2026
     Author:         Richard Hicks
     Organization:   Richard M. Hicks Consulting, Inc.
     Contact:        rich@richardhicks.com
@@ -181,7 +196,8 @@ Param (
     [string]$TenantId,
     [switch]$UpdateExisting,
     [switch]$ResetAppSettings,
-    [switch]$EnableDeviceAccess
+    [switch]$EnableDeviceAccess,
+    [switch]$EnableClientAccess
 
 )
 
@@ -244,6 +260,31 @@ Function Invoke-GraphRequestWithRetry {
         }
 
     }
+
+}
+
+# Read an application's Private Access settings (onPremisesPublishing)
+Function Get-PublishingSetting {
+
+    [CmdletBinding()]
+
+    Param (
+
+        [Parameter(Mandatory)]
+        [string]$AppObjectId,
+        [Parameter(Mandatory)]
+        [string]$GraphBaseUri
+
+    )
+
+    $Request = @{
+
+        Method = 'GET'
+        Uri    = "$GraphBaseUri/applications/$($AppObjectId)?`$select=onPremisesPublishing"
+
+    }
+
+    Return (Invoke-GraphRequestWithRetry -Request $Request).onPremisesPublishing
 
 }
 
@@ -472,7 +513,7 @@ Try {
 
     If ($AllDomainControllers) {
 
-        Write-Warning 'Microsoft recommends publishing only the domain controllers in the AD site where the Private Access connectors are installed. Every domain controller in the forest will be published. Delete segments for domain controllers in other sites before assigning the application.'
+        Write-Warning 'Microsoft recommends publishing only the domain controllers in the AD site where the Private Access connectors are installed. Every domain controller in the forest will be published. Delete segments for domain controllers in other sites before enabling client access.'
 
         ForEach ($Domain in $ForestDomains) {
 
@@ -696,6 +737,8 @@ Try {
     $BoundActiveConnectors = $null
     $DeviceAccessEnabled = $false
     $DeviceAccessStatus = 'Not enabled'
+    $ClientAccessEnabled = $false
+    $ClientAccessStatus = 'Disabled'
 
     # Without -ConnectorGroupName, use the default connector group, even if it has no active connectors
     $GroupParams = @{ GraphBaseUri = $GraphBeta }
@@ -723,7 +766,15 @@ Try {
 
         }
 
-        $NeedsPublishing = -not ($Publishing.applicationType -eq 'nonwebapp' -and $Publishing.isAccessibleViaZTNAClient)
+        $NeedsPublishing = $Publishing.applicationType -ne 'nonwebapp'
+
+        # Client access is never turned off, and is only turned on with -EnableClientAccess
+        If ($Publishing.isAccessibleViaZTNAClient -eq $true) {
+
+            $ClientAccessEnabled = $true
+            $ClientAccessStatus = 'Enabled'
+
+        }
 
         # Device Access is never turned off. An application that already has it is reported as enabled
         If ($Publishing.isDeviceAccessEnabled -eq $true) {
@@ -815,28 +866,48 @@ Try {
 
     }
 
-    # Make it a Private Access (non-web) application
-    If ($NeedsPublishing -and $PSCmdlet.ShouldProcess($ApplicationName, 'Enable as a Private Access application')) {
+    # Make it a Private Access (non-web) application. Client access stays as it is (off for a new application),
+    # so clients don't receive the segments before users are assigned
+    If ($NeedsPublishing -and $PSCmdlet.ShouldProcess($ApplicationName, 'Configure as a Private Access application, with client access off')) {
+
+        $PublishingSettings = @{
+
+            applicationType           = 'nonwebapp'
+            isAccessibleViaZTNAClient = $ClientAccessEnabled
+
+        }
+
+        # Send Device Access with the change, so the update can't clear it
+        If ($DeviceAccessEnabled) { $PublishingSettings['isDeviceAccessEnabled'] = $true }
 
         $PublishingRequest = @{
 
             Method = 'PATCH'
             Uri    = "$GraphBeta/applications/$AppObjectId"
-            Body   = @{
-
-                onPremisesPublishing = @{
-
-                    applicationType           = 'nonwebapp'
-                    isAccessibleViaZTNAClient = $true
-
-                }
-
-            }
+            Body   = @{ onPremisesPublishing = $PublishingSettings }
 
         }
 
         Invoke-GraphRequestWithRetry -Request $PublishingRequest | Out-Null
-        Write-Verbose 'Enabled the application for Private Access.'
+
+        # Read the settings back to confirm what the service applied
+        $Verify = Get-PublishingSetting -AppObjectId $AppObjectId -GraphBaseUri $GraphBeta
+
+        If ($Verify.applicationType -ne 'nonwebapp') {
+
+            Throw "The application type of '$ApplicationName' is '$($Verify.applicationType)' after the update, not 'nonwebapp'."
+
+        }
+
+        If (($Verify.isAccessibleViaZTNAClient -eq $true) -ne $ClientAccessEnabled) {
+
+            $ClientAccessEnabled = $Verify.isAccessibleViaZTNAClient -eq $true
+            $ClientAccessStatus = If ($ClientAccessEnabled) { 'Enabled' } Else { 'Disabled' }
+            Write-Warning "The service set 'Enable access with Global Secure Access client' on '$ApplicationName' to $ClientAccessEnabled, not the value the script sent. Check it in the application's network access properties in the Entra admin center."
+
+        }
+
+        Write-Verbose "Configured the application for Private Access. Client access: $ClientAccessStatus."
 
     }
 
@@ -845,7 +916,7 @@ Try {
 
         If ($PSCmdlet.ShouldProcess($ApplicationName, 'Enable Device Access with Global Secure Access')) {
 
-            # Send the Private Access settings with the change, so the update can't clear them
+            # Send the current Private Access settings with the change, so the update can't clear or turn on client access
             $DeviceAccessRequest = @{
 
                 Method = 'PATCH'
@@ -855,7 +926,7 @@ Try {
                     onPremisesPublishing = @{
 
                         applicationType           = 'nonwebapp'
-                        isAccessibleViaZTNAClient = $true
+                        isAccessibleViaZTNAClient = $ClientAccessEnabled
                         isDeviceAccessEnabled     = $true
 
                     }
@@ -869,17 +940,18 @@ Try {
 
                 Invoke-GraphRequestWithRetry -Request $DeviceAccessRequest | Out-Null
 
-                # Read the setting back to confirm the service applied it
-                $VerifyRequest = @{
+                # Read the settings back to confirm the service applied them
+                $Verify = Get-PublishingSetting -AppObjectId $AppObjectId -GraphBaseUri $GraphBeta
 
-                    Method = 'GET'
-                    Uri    = "$GraphBeta/applications/$($AppObjectId)?`$select=onPremisesPublishing"
+                If (($Verify.isAccessibleViaZTNAClient -eq $true) -ne $ClientAccessEnabled) {
+
+                    $ClientAccessEnabled = $Verify.isAccessibleViaZTNAClient -eq $true
+                    $ClientAccessStatus = If ($ClientAccessEnabled) { 'Enabled' } Else { 'Disabled' }
+                    Write-Warning "Enabling Device Access changed 'Enable access with Global Secure Access client' on '$ApplicationName' to $ClientAccessEnabled. Check it in the application's network access properties in the Entra admin center."
 
                 }
 
-                $Verify = Invoke-GraphRequestWithRetry -Request $VerifyRequest
-
-                If ($Verify.onPremisesPublishing.isDeviceAccessEnabled -eq $true) {
+                If ($Verify.isDeviceAccessEnabled -eq $true) {
 
                     $DeviceAccessEnabled = $true
                     $DeviceAccessStatus = 'Enabled'
@@ -1148,6 +1220,113 @@ Try {
 
     #EndRegion
 
+    #Region Client access
+
+    # Turn on client access after the segments are added, so clients receive the full set at once
+    If ($EnableClientAccess -and -not $ClientAccessEnabled) {
+
+        # Clients receive the segments even if no one is assigned, and unassigned users are blocked
+        If ($SpObjectId) {
+
+            Try {
+
+                $AssignmentRequest = @{
+
+                    Method = 'GET'
+                    Uri    = "$GraphBeta/servicePrincipals/$SpObjectId/appRoleAssignedTo?`$top=1&`$select=id"
+
+                }
+
+                $Assignments = Invoke-GraphRequestWithRetry -Request $AssignmentRequest
+
+                If (@($Assignments.value).Count -eq 0) {
+
+                    Write-Warning "No users or groups are assigned to '$ApplicationName'. With client access on, every Global Secure Access client enabled for Private Access receives its segments, and users are blocked from the domain controllers until they are assigned."
+
+                }
+
+            }
+
+            Catch {
+
+                Write-Warning "Unable to read the users and groups assigned to '$ApplicationName'. $(Get-GraphErrorMessage -ErrorRecord $_)"
+
+            }
+
+        }
+
+        If ($PSCmdlet.ShouldProcess($ApplicationName, 'Enable access with Global Secure Access client')) {
+
+            $ClientAccessSettings = @{
+
+                applicationType           = 'nonwebapp'
+                isAccessibleViaZTNAClient = $true
+
+            }
+
+            # Send Device Access with the change, so the update can't clear it
+            If ($DeviceAccessEnabled) { $ClientAccessSettings['isDeviceAccessEnabled'] = $true }
+
+            $ClientAccessRequest = @{
+
+                Method = 'PATCH'
+                Uri    = "$GraphBeta/applications/$AppObjectId"
+                Body   = @{ onPremisesPublishing = $ClientAccessSettings }
+
+            }
+
+            # Record a failure and keep going, so the summary still shows the segments
+            Try {
+
+                Invoke-GraphRequestWithRetry -Request $ClientAccessRequest | Out-Null
+
+                # Read the settings back to confirm the service applied them
+                $Verify = Get-PublishingSetting -AppObjectId $AppObjectId -GraphBaseUri $GraphBeta
+
+                If ($Verify.isAccessibleViaZTNAClient -eq $true) {
+
+                    $ClientAccessEnabled = $true
+                    $ClientAccessStatus = 'Enabled'
+                    Write-Verbose 'Enabled access with Global Secure Access client.'
+
+                }
+
+                Else {
+
+                    $ClientAccessStatus = 'Not confirmed'
+                    Write-Warning "Client access was requested, but '$ApplicationName' does not report it as enabled. Check 'Enable access with Global Secure Access client' in the application's network access properties in the Entra admin center."
+
+                }
+
+                If ($DeviceAccessEnabled -and $Verify.isDeviceAccessEnabled -ne $true) {
+
+                    $DeviceAccessEnabled = $false
+                    $DeviceAccessStatus = 'Not confirmed'
+                    Write-Warning "Enabling client access turned off Device Access on '$ApplicationName'. Check 'Enable Device Access with Global Secure Access' in the application's network access properties in the Entra admin center."
+
+                }
+
+            }
+
+            Catch {
+
+                $ClientAccessStatus = 'Failed'
+                Write-Warning "Unable to enable client access on '$ApplicationName'. $(Get-GraphErrorMessage -ErrorRecord $_)"
+
+            }
+
+        }
+
+        Else {
+
+            $ClientAccessStatus = '(not enabled, -WhatIf)'
+
+        }
+
+    }
+
+    #EndRegion
+
     #Region Summary
 
     $FailedCount = @($Segments | Where-Object { $_.Status -eq 'Failed' }).Count
@@ -1157,6 +1336,7 @@ Try {
     Write-Information "Application ID:     $(If ($AppObjectId) { $AppObjectId } Else { '(not created, -WhatIf)' })" -InformationAction Continue
     Write-Information "Service principal:  $(If ($SpObjectId) { $SpObjectId } Else { '(not created, -WhatIf)' })" -InformationAction Continue
     Write-Information "Connector group:    $BoundGroupName" -InformationAction Continue
+    Write-Information "Client access:      $ClientAccessStatus" -InformationAction Continue
     Write-Information "Device access:      $DeviceAccessStatus" -InformationAction Continue
     Write-Information '' -InformationAction Continue
     # A dry run has no next steps beyond running it for real
@@ -1170,7 +1350,19 @@ Try {
     Else {
 
         Write-Information 'Next steps:' -InformationAction Continue
-        Write-Information ' - The application is NOT assigned to anyone. Review it in the Entra admin center (Global Secure Access > Applications > Enterprise applications), then assign synchronized users or groups if approved.' -InformationAction Continue
+        If ($ClientAccessEnabled) {
+
+            Write-Information ' - Client access is on, so Global Secure Access clients receive the segments. Confirm the approved synchronized users or groups are assigned. Users who are not assigned are blocked from the domain controllers.' -InformationAction Continue
+
+        }
+
+        Else {
+
+            Write-Information ' - Client access is off, so Global Secure Access clients do not receive the segments yet. Review the segments in the Entra admin center (Global Secure Access > Applications > Enterprise applications) and assign synchronized users or groups if approved.' -InformationAction Continue
+            Write-Information ' - Then rerun the script with -UpdateExisting -EnableClientAccess, or turn on ''Enable access with Global Secure Access client'' in the application''s network access properties.' -InformationAction Continue
+
+        }
+
         Write-Information ' - Confirm Private DNS is enabled in Quick Access with the forest''s DNS suffixes.' -InformationAction Continue
 
         If ($DeviceAccessEnabled) {
@@ -1197,7 +1389,7 @@ Try {
 
     If ($AllDomainControllers) {
 
-        Write-Warning 'This application includes every domain controller in the forest. Before assigning the application, delete the segments for domain controllers outside the AD site where the Private Access connectors are installed. The Site column below identifies each domain controller''s site.'
+        Write-Warning 'This application includes every domain controller in the forest. Before enabling client access, delete the segments for domain controllers outside the AD site where the Private Access connectors are installed. The Site column below identifies each domain controller''s site.'
 
     }
 
@@ -1211,6 +1403,13 @@ Try {
     If ($DeviceAccessStatus -in 'Failed', 'Not confirmed') {
 
         Write-Warning 'Device Access is not enabled. Fix the cause shown above, then rerun the script with -UpdateExisting -EnableDeviceAccess, or enable it in the Entra admin center.'
+        $ExitCode = 1
+
+    }
+
+    If ($ClientAccessStatus -in 'Failed', 'Not confirmed') {
+
+        Write-Warning 'Client access is not enabled. Fix the cause shown above, then rerun the script with -UpdateExisting -EnableClientAccess, or enable it in the Entra admin center.'
         $ExitCode = 1
 
     }

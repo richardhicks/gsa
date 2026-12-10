@@ -10,11 +10,11 @@ This repository is a collection of tools designed to help administrators working
 
 ## Scripts
 
-| Script                           | Description                                                                                                            |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `Install-GSAClient.ps1`          | Silently installs the Global Secure Access client with Intune and configures Windows to prefer IPv4 over IPv6         |
-| `New-GSADomainControllerApp.ps1` | Creates a hidden, unassigned Private Access enterprise application that publishes domain controllers for Kerberos SSO |
-| `Set-PncDynamicPortRange.ps1`    | Expands the dynamic port range for TCP and UDP on servers running the Microsoft Entra Private Network Connector       |
+| Script                           | Description                                                                                                                                    |
+| -------------------------------- | -----------------------------------------------------------------------------------------------------------------------------------------------|
+| `Install-GSAClient.ps1`          | Silently installs the Global Secure Access client with Intune and configures Windows to prefer IPv4 over IPv6                                  |
+| `New-GSADomainControllerApp.ps1` | Creates a hidden, unassigned Private Access enterprise application, with client access off, that publishes domain controllers for Kerberos SSO |
+| `Set-PncDynamicPortRange.ps1`    | Expands the dynamic port range for TCP and UDP on servers running the Microsoft Entra Private Network Connector                                |
 
 ### Install-GSAClient.ps1
 
@@ -48,9 +48,9 @@ Kerberos single sign-on with Microsoft Entra Private Access requires publishing 
 - TCP: 88, 135, 389, 445, 464, 636, 3268, 3269, 49152-65535
 - UDP: 88, 123, 135, 389, 445, 464, 49152-65535
 
-Because the application is an infrastructure service, the script hides it from My Apps and the Microsoft 365 app launcher, requires assignment, and does not assign any users or groups. Review the application in the Entra admin center and assign synchronized users or groups when approved. IPv6 addresses are never published, since GSA does not support IPv6.
+Because the application is an infrastructure service, the script hides it from My Apps and the Microsoft 365 app launcher, requires assignment, and does not assign any users or groups. Review the application in the Entra admin center and assign synchronized users or groups when approved. New applications are also created with client access turned off (see [Client access](#client-access)). IPv6 addresses are never published, since GSA does not support IPv6.
 
-Microsoft recommends publishing only the domain controllers in the Active Directory site where the connectors are installed, so by default you supply them with `-DomainController`. Use `-AllDomainControllers` to publish every domain controller in the forest instead.
+Microsoft recommends publishing only the domain controllers in the Active Directory site where the connectors are installed, so by default you supply them with `-DomainController`. Use `-AllDomainControllers` to publish every domain controller in the forest instead, then delete the segments for domain controllers outside the connectors' AD site before enabling client access.
 
 #### Installation
 
@@ -77,17 +77,26 @@ When the application is in the default connector group, the summary helps you pl
 - If the default group has no active connectors, a warning reminds you to reassign the application to the connector group for the domain controllers' AD site when that group is ready.
 - If the default group has active connectors, the next steps note that best practice is to use the default group only for staging. Consider moving those connectors to a connector group for their AD site.
 
+#### Client access
+
+The script creates new applications with **Enable access with Global Secure Access client** (`isAccessibleViaZTNAClient`) turned off. As soon as client access is on, every Global Secure Access client enabled for Private Access receives the application's segments, even if no users or groups are assigned. Clients then capture traffic to the domain controllers, and users who are not assigned are blocked and see access notifications. Keeping client access off lets you review the segments and assign users or groups first.
+
+When you're ready, rerun the script with `-UpdateExisting -EnableClientAccess`, or turn the setting on in the application's network access properties in the Entra admin center. The script turns on client access after it adds any missing segments, so clients receive the full set at once, and reads the setting back to confirm it was applied. If no users or groups are assigned, the script warns before turning it on. If client access can't be enabled, the script warns and exits with code 1.
+
 #### Device Access
 
-Use `-EnableDeviceAccess` to turn on **Enable Device Access with Global Secure Access** for the application. Device Access lets Microsoft Entra joined and hybrid joined Windows devices reach the domain controllers before a user signs in. The script reads the setting back to confirm it was applied. If the setting can't be enabled, for example because the preview isn't available in the tenant, the script warns, still adds the segments, and exits with code 1. Afterward, add the application to a Device Access profile and assign the profile to devices. The script does not create the profile. Device Access is in preview.
+Use `-EnableDeviceAccess` to turn on **Enable Device Access with Global Secure Access** for the application. Device Access lets Microsoft Entra joined and hybrid joined Windows devices reach the domain controllers before a user signs in. The script reads the setting back to confirm it was applied. If the setting can't be enabled, for example because the preview isn't available in the tenant, the script warns, still adds the segments, and exits with code 1. Enabling Device Access does not change client access. Afterward, add the application to a Device Access profile and assign the profile to devices. The script does not create the profile. Device Access is in preview.
 
 #### Updating an existing application
 
-If an application with the same name exists, the script stops unless `-UpdateExisting` is specified. With `-UpdateExisting`, it adds missing segments and reports segments that differ. It never deletes anything, never moves the application to another connector group, and never turns off Device Access. Use `-ResetAppSettings` to restore the hidden and assignment required settings, and `-EnableDeviceAccess` to turn on Device Access for an existing application. The script supports `-WhatIf`.
+If an application with the same name exists, the script stops unless `-UpdateExisting` is specified. With `-UpdateExisting`, it adds missing segments and reports segments that differ or are not part of the run. It never deletes anything, never moves the application to another connector group, and never turns client access or Device Access off. Client access and Device Access keep their current settings unless you specify `-EnableClientAccess` or `-EnableDeviceAccess`. Changes an administrator made to the hidden and assignment required settings are kept; use `-ResetAppSettings` to restore them. Rerun with `-UpdateExisting` to finish an application after a partial failure. The script supports `-WhatIf`.
 
 ```
-# Create the application for two domain controllers in the default connector group
+# Create the application for two domain controllers in the default connector group (client access off)
 .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2
+
+# After reviewing the segments and assigning users or groups, turn on client access
+.\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -UpdateExisting -EnableClientAccess
 
 # Create the application in a specific connector group
 .\New-GSADomainControllerApp.ps1 -DomainController dc1, dc2 -ConnectorGroupName 'HQ Connectors'
