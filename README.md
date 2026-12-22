@@ -10,11 +10,11 @@ This repository is a collection of tools designed to help administrators working
 
 ## Scripts
 
-| Script                           | Description                                                                                                                                    |
-| -------------------------------- | -----------------------------------------------------------------------------------------------------------------------------------------------|
-| `Install-GSAClient.ps1`          | Silently installs the Global Secure Access client with Intune and configures Windows to prefer IPv4 over IPv6                                  |
-| `New-GSADomainControllerApp.ps1` | Creates a hidden, unassigned Private Access enterprise application, with client access off, that publishes domain controllers for Kerberos SSO |
-| `Set-PncDynamicPortRange.ps1`    | Expands the dynamic port range for TCP and UDP on servers running the Microsoft Entra Private Network Connector                                |
+| Script                           | Description                                                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Install-GSAClient.ps1`          | Silently installs the Global Secure Access client with Intune and configures Windows to prefer IPv4 over IPv6                                     |
+| `New-GSADomainControllerApp.ps1` | Creates a hidden, unassigned Private Access enterprise application, with client access off, that publishes domain controllers for Kerberos SSO    |
+| `Set-PncDynamicPortRange.ps1`    | Configures TCP auto-reuse and UDP dynamic port ranges to prevent port exhaustion on servers running the Microsoft Entra Private Network Connector |
 
 ### Install-GSAClient.ps1
 
@@ -121,19 +121,42 @@ More information:
 
 ### Set-PncDynamicPortRange.ps1
 
-Servers running the Microsoft Entra Private Network Connector service (WAPCSvc) may exhaust the default Windows dynamic port range under heavy load, resulting in failed connections. This script expands the dynamic port range for both TCP and UDP over IPv4 and IPv6 to ports 10000-65535, increasing the number of available ephemeral ports.
+Servers running the Microsoft Entra Private Network Connector service (WAPCSvc) may exhaust the default Windows dynamic port range under heavy load, resulting in failed connections. This script makes the following changes over IPv4 and IPv6:
 
-The script first validates that the Entra Private Network Connector service is present and running and makes no changes otherwise. A server restart is required for the changes to take effect.
+- **TCP:** Sets the dynamic port range to the Windows default (49152-65535) and configures an auto-reuse port range (10000-47000). Auto-reuse lets a single local port be used for simultaneous connections to different destinations. Microsoft documents an auto-reuse range of 10000-49151, but that range includes TCP port 47001, which prevents Windows Remote Management (WinRM) from listening, so the script ends the range at 47000.
+- **UDP:** Expands the dynamic port range to 10000-65534. Auto-reuse does not apply to UDP.
+
+Before making changes, the script checks that:
+
+- The Entra Private Network Connector service is present and running.
+- This version of Windows supports a TCP auto-reuse port range, and the Internet, Datacenter, and Compat TCP settings exist.
+- No services are listening on TCP ports in the auto-reuse range, and no excluded TCP port ranges overlap it. Services cannot listen on those ports after the change.
+
+The script makes no changes if any check fails, or if it cannot query listening ports or excluded port ranges. Use `-Force` to continue when listening ports or excluded ranges are reported. Review the warnings first. The script supports `-WhatIf`. A server restart is required for the changes to take effect.
+
+A timestamped transcript is written to `%ProgramData%\RMHCI\PowerShell`, and the script exits with code 1 on failure.
+
+> **Upgrading from version 1.0:** Version 1.0 expanded the TCP dynamic port range to 10000-65535. Run version 1.1 on those servers to restore the TCP default and configure auto-reuse. Windows services may have been assigned listening ports in the old expanded range, so `-Force` may be required. Those services move to the default range after the restart.
 
 ```
+# Configure the port ranges
 .\Set-PncDynamicPortRange.ps1
+
+# Preview the changes without making them
+.\Set-PncDynamicPortRange.ps1 -WhatIf
+
+# Continue even if listening ports or excluded port ranges are found in the auto-reuse range
+.\Set-PncDynamicPortRange.ps1 -Force
 ```
 
-More information: [Preventing Port Exhaustion on Entra Private Network Connector Servers](https://directaccess.richardhicks.com/2025/11/11/preventing-port-exhaustion-on-entra-private-network-connector-servers/)
+More information:
+
+- [Preventing Port Exhaustion on Entra Private Network Connector Servers](https://directaccess.richardhicks.com/2025/11/11/preventing-port-exhaustion-on-entra-private-network-connector-servers/)
+- [Configure dynamic and autoreuse TCP port ranges](https://learn.microsoft.com/en-us/entra/global-secure-access/concept-connectors#configure-dynamic-and-autoreuse-tcp-port-ranges)
 
 ## Requirements
 
-- Windows Server with the Microsoft Entra Private Network Connector installed (`Set-PncDynamicPortRange.ps1`).
+- For `Set-PncDynamicPortRange.ps1`: Windows Server with the Microsoft Entra Private Network Connector installed, on a version of Windows that supports a TCP auto-reuse port range.
 - Administrative privileges (for scripts that modify server configuration or services).
 - For `Install-GSAClient.ps1`: `GlobalSecureAccessInstaller.exe` in the same folder as the script, deployed as an Intune Win32 app (or run elevated).
 - For `New-GSADomainControllerApp.ps1`:
